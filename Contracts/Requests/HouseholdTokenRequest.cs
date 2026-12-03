@@ -6,4 +6,5 @@ public sealed record HouseholdTokenRequest(
     string? RedirectUri = null,
     string? Code = null,
     string? CodeVerifier = null,
-    string? RefreshToken = null);
+    string? RefreshToken = null,
+    bool PersistentRefreshGrant = false);

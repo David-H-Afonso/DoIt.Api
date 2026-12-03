@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "productName": "DoIt API",
+  "baselineCommit": "53b7edeef1f087a46f63b28e1d37f7435323c418",
+  "tagPrefix": "",
+  "allowedTypes": ["feat", "fix", "refactor", "test", "docs", "chore", "build", "ci"],
+  "releaseBranches": ["master"],
+  "files": [
+    { "path": "DoIt.Api.csproj", "format": "xml", "tags": { "Version": "semver" } }
+  ]
+}

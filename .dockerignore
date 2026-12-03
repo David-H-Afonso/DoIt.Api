@@ -9,3 +9,10 @@ obj
 *.sqlite3
 *.env
 TestResults
+**/.env.*
+**/appsettings.Local.json
+**/*.db-*
+**/*.sqlite*
+**/*.lscache
+**/.tmp
+tests

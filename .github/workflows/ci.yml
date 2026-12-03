@@ -1,71 +1,96 @@
-name: API CI + Docker Image
+name: API images and release
 
 on:
   push:
-    branches: [main, master]
-  pull_request:
-    branches: [main, master]
+    branches: [master, 'ci/**']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: api-image-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  build-test:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
+  quality:
+    uses: ./.github/workflows/validate.yml
 
+  preview-image:
+    name: Build preview image without publishing
+    if: startsWith(github.ref, 'refs/heads/ci/')
+    needs: quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v4
         with:
-          dotnet-version: '9.0.x'
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false
+          outputs: type=cacheonly
 
-      - name: Restore
-        run: dotnet restore DoIt.Api.csproj
-
-      - name: Build
-        run: dotnet build DoIt.Api.csproj --configuration Release --no-restore
-
-  docker:
-    if: github.event_name != 'pull_request'
-    needs: build-test
+  publish-image:
+    if: github.ref == 'refs/heads/master' && needs.quality.outputs.already_published != 'true'
+    needs: quality
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Login to GHCR
-        uses: docker/login-action@v3
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Docker metadata
+      - uses: docker/metadata-action@v5
         id: meta
-        uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ghcr.io/${{ github.repository_owner }}/doit.api
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=${{ needs.quality.outputs.version }}
+            type=raw,value=latest
             type=ref,event=branch
-            type=ref,event=tag
             type=sha
-
-      - name: Build and push
-        uses: docker/build-push-action@v6
+          labels: org.opencontainers.image.version=${{ needs.quality.outputs.version }}
+      - uses: docker/build-push-action@v6
         with:
           context: .
-          file: ./Dockerfile
+          platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  release:
+    needs: [quality, publish-image]
+    if: always() && github.ref == 'refs/heads/master' && needs.quality.result == 'success' && (needs.publish-image.result == 'success' || (needs.publish-image.result == 'skipped' && needs.quality.outputs.already_published == 'true'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Release the validated commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_PUBLICATION_ALLOWED: 'true'
+        run: node scripts/versioning/release.mjs --publish

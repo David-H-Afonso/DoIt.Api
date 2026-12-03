@@ -12,7 +12,8 @@ public sealed record HouseholdTokenResponse(
     int RefreshExpiresIn,
     string Scope,
     Guid ConnectionId,
-    HouseholdIntegrationAccountResponse Account);
+    HouseholdIntegrationAccountResponse Account,
+    bool PersistentRefreshGrant = false);
 
 public sealed record HouseholdMeResponse(
     Guid ConnectionId,

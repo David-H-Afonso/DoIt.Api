@@ -182,6 +182,7 @@ public sealed partial class HouseholdConnectionService(
             storedCode.ExpiresAt <= now ||
             !string.Equals(storedCode.RedirectUri, request.RedirectUri, StringComparison.Ordinal) ||
             storedCode.Connection is null ||
+            !string.Equals(storedCode.Connection.ClientId, request.ClientId, StringComparison.Ordinal) ||
             storedCode.Connection.Status != HouseholdConnection.ActiveStatus ||
             storedCode.Connection.RevokedAt is not null ||
             storedCode.Connection.User is null ||
@@ -206,7 +207,7 @@ public sealed partial class HouseholdConnectionService(
             throw InvalidGrant();
         }
 
-        var response = IssueTokenPair(storedCode.Connection, Guid.NewGuid(), now);
+        var response = IssueTokenPair(storedCode.Connection, Guid.NewGuid(), now, persistent: request.PersistentRefreshGrant);
         storedCode.Connection.LastUsedAt = now;
         storedCode.Connection.UpdatedAt = now;
         await dbContext.SaveChangesAsync(cancellationToken);
@@ -243,6 +244,7 @@ public sealed partial class HouseholdConnectionService(
 
         if (storedToken.ExpiresAt <= now ||
             storedToken.Connection is null ||
+            !string.Equals(storedToken.Connection.ClientId, request.ClientId, StringComparison.Ordinal) ||
             storedToken.Connection.Status != HouseholdConnection.ActiveStatus ||
             storedToken.Connection.RevokedAt is not null ||
             storedToken.Connection.User is null ||
@@ -251,20 +253,32 @@ public sealed partial class HouseholdConnectionService(
             throw InvalidGrant();
         }
 
-        var replacementId = Guid.NewGuid();
-        var rotated = await dbContext.HouseholdRefreshTokens
-            .Where(token => token.Id == storedToken.Id && token.RevokedAt == null && token.ReplacedByTokenId == null && token.ExpiresAt > now)
-            .ExecuteUpdateAsync(update => update
+        var persistent = request.PersistentRefreshGrant || storedToken.ExpiresAt == DateTime.MaxValue;
+        var available = dbContext.HouseholdRefreshTokens
+            .Where(token => token.Id == storedToken.Id && token.RevokedAt == null && token.ReplacedByTokenId == null && token.ExpiresAt > now);
+        Guid? replacementId = null;
+        if (persistent)
+        {
+            // A retry after a lost response must still be able to use this valid grant.
+            if (await available.ExecuteUpdateAsync(update => update.SetProperty(token => token.ExpiresAt, DateTime.MaxValue), cancellationToken) != 1)
+                throw InvalidGrant();
+        }
+        else
+        {
+            replacementId = Guid.NewGuid();
+            var rotated = await available.ExecuteUpdateAsync(update => update
                 .SetProperty(token => token.RevokedAt, now)
                 .SetProperty(token => token.ReplacedByTokenId, replacementId), cancellationToken);
-        if (rotated != 1)
-        {
-            await RevokeFamilyAsync(storedToken.ConnectionId, storedToken.FamilyId, now, cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            throw InvalidGrant("refresh_token_reuse", "Refresh token reuse detected; this token family was revoked.");
+            if (rotated != 1)
+            {
+                await RevokeFamilyAsync(storedToken.ConnectionId, storedToken.FamilyId, now, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                throw InvalidGrant("refresh_token_reuse", "Refresh token reuse detected; this token family was revoked.");
+            }
         }
 
-        var response = IssueTokenPair(storedToken.Connection, storedToken.FamilyId, now, replacementId);
+        var response = IssueTokenPair(storedToken.Connection, storedToken.FamilyId, now, replacementId,
+            persistent, persistent ? request.RefreshToken : null);
         await dbContext.HouseholdConnections
             .Where(connection => connection.Id == storedToken.ConnectionId)
             .ExecuteUpdateAsync(update => update
@@ -279,19 +293,23 @@ public sealed partial class HouseholdConnectionService(
         HouseholdConnection connection,
         Guid familyId,
         DateTime now,
-        Guid? refreshTokenId = null)
+        Guid? refreshTokenId = null,
+        bool persistent = false,
+        string? existingRefreshToken = null)
     {
-        var rawRefreshToken = HouseholdIntegrationTokenCodec.CreateCredential(64);
-        var refreshExpiresAt = now.AddDays(RefreshTokenDays);
-        dbContext.HouseholdRefreshTokens.Add(new HouseholdRefreshToken
+        var rawRefreshToken = existingRefreshToken ?? HouseholdIntegrationTokenCodec.CreateCredential(64);
+        if (existingRefreshToken is null)
         {
-            Id = refreshTokenId ?? Guid.NewGuid(),
-            ConnectionId = connection.Id,
-            TokenHash = HouseholdIntegrationTokenCodec.HashCredential(rawRefreshToken),
-            FamilyId = familyId,
-            CreatedAt = now,
-            ExpiresAt = refreshExpiresAt
-        });
+            dbContext.HouseholdRefreshTokens.Add(new HouseholdRefreshToken
+            {
+                Id = refreshTokenId ?? Guid.NewGuid(),
+                ConnectionId = connection.Id,
+                TokenHash = HouseholdIntegrationTokenCodec.HashCredential(rawRefreshToken),
+                FamilyId = familyId,
+                CreatedAt = now,
+                ExpiresAt = persistent ? DateTime.MaxValue : now.AddDays(RefreshTokenDays)
+            });
+        }
 
         var accessExpiresAt = now.AddMinutes(AccessTokenMinutes);
         var (rawAccessToken, storedAccessToken) = tokenCodec.CreateAccessToken(connection, familyId, now, accessExpiresAt);
@@ -305,7 +323,8 @@ public sealed partial class HouseholdConnectionService(
             checked(RefreshTokenDays * 24 * 60 * 60),
             connection.GrantedScopes,
             connection.Id,
-            Account(connection.User!));
+            Account(connection.User!),
+            persistent);
     }
 
     private async Task RevokeFamilyAsync(Guid connectionId, Guid familyId, DateTime now, CancellationToken cancellationToken)
