@@ -1,6 +1,6 @@
 # DoIt API
 
-[English](README.md) · [Español](README.es.md) · [Actions](https://github.com/David-H-Afonso/DoIt.Api/actions) · [Versiones](https://github.com/David-H-Afonso/DoIt.Api/releases)
+[English](README.md) · [Español](README.es.md) · [Cliente web](https://github.com/David-H-Afonso/DoIt.Front) · [Actions](https://github.com/David-H-Afonso/DoIt.Api/actions) · [Versiones](https://github.com/David-H-Afonso/DoIt.Api/releases)
 
 DoIt es un planificador autohospedado de tareas y rutinas. Su API gestiona tareas,
 ocurrencias recurrentes, calendarios, asignaciones y notificaciones Web Push
@@ -13,6 +13,8 @@ de arrancar, define `JwtSettings__SecretKey` en el entorno del proceso con una
 clave de firma aleatoria y única de al menos 32 caracteres. Guárdala fuera de Git.
 
 ```sh
+git clone https://github.com/David-H-Afonso/DoIt.Api.git
+cd DoIt.Api
 mkdir -p .tmp
 export DatabaseSettings__DatabasePath="$PWD/.tmp/doit.db"
 dotnet restore DoIt.Api.sln
