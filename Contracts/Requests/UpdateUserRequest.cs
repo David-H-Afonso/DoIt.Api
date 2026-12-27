@@ -6,4 +6,5 @@ public sealed record UpdateUserRequest(
     [Required] [MinLength(1)] string DisplayName,
     string? Locale,
     string? Role,
-    bool IsActive);
+    bool IsActive,
+    string? Email = null);

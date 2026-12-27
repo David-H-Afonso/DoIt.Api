@@ -2,6 +2,7 @@ using System.Text;
 using DoIt.Api.Application.Interfaces;
 using DoIt.Api.Application.Services;
 using DoIt.Api.Background;
+using DoIt.Api.Common;
 using DoIt.Api.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
@@ -64,6 +65,22 @@ public static class ServiceCollectionExtensions
                     IssuerSigningKey = signingKey,
                     ClockSkew = TimeSpan.FromSeconds(30)
                  };
+                options.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = async context =>
+                    {
+                        // A token issued before sessions carried an identifier is refused too: the web
+                        // exchanges its refresh token for one that has it, without asking to sign in again.
+                        var session = context.Principal?.FindFirst(JwtTokenService.SessionClaim)?.Value;
+                        var auth = context.HttpContext.RequestServices.GetRequiredService<IAuthService>();
+                        if (!Guid.TryParse(session, out var sessionId)
+                            || !Guid.TryParse(context.Principal!.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var userId)
+                            || !await auth.IsSessionActiveAsync(userId, sessionId, context.HttpContext.RequestAborted))
+                        {
+                            context.Fail("The session was closed.");
+                        }
+                    }
+                };
              })
             .AddJwtBearer(HouseholdIntegrationPolicies.AuthenticationScheme, options =>
             {
@@ -113,6 +130,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<HouseholdIntegrationTokenCodec>();
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton<IJwtTokenService, JwtTokenService>();
+        services.AddSingleton<LoginThrottle>();
         services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
 
         return services;
@@ -123,6 +141,7 @@ public static class ServiceCollectionExtensions
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.AddPolicy("login", context => CreateFixedWindow(context, 20));
             options.AddPolicy("household-authorize", context => CreateFixedWindow(context, 10));
             options.AddPolicy("household-token", context => CreateFixedWindow(context, 30));
             options.AddPolicy("household-revoke", context => CreateFixedWindow(context, 30));
@@ -145,7 +164,7 @@ public static class ServiceCollectionExtensions
 
     private static RateLimitPartition<string> CreateFixedWindow(HttpContext context, int permitLimit)
     {
-        var partitionKey = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        var partitionKey = ClientAddress.Of(context) ?? "unknown";
         return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = permitLimit,

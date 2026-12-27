@@ -6,6 +6,8 @@ public sealed class User
 {
     public Guid Id { get; set; }
     public string Username { get; set; } = string.Empty;
+    /// <summary>Optional second way to sign in, stored trimmed and in lower case.</summary>
+    public string? Email { get; set; }
     public string DisplayName { get; set; } = string.Empty;
     public string PasswordHash { get; set; } = string.Empty;
     public UserRole Role { get; set; } = UserRole.User;

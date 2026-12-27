@@ -9,4 +9,5 @@ public sealed record UserResponse(
     bool IsActive,
     DateTime CreatedAt,
     DateTime UpdatedAt,
-    DateTime? LastLoginAt);
+    DateTime? LastLoginAt,
+    string? Email = null);

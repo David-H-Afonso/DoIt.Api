@@ -15,7 +15,9 @@ public sealed class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(user => user.PasswordHash).HasMaxLength(256).IsRequired();
         builder.Property(user => user.PreferredLocale).HasMaxLength(12).IsRequired();
         builder.Property(user => user.Role).HasConversion<string>().HasMaxLength(32).HasDefaultValue(UserRole.User);
+        builder.Property(user => user.Email).HasMaxLength(254);
         builder.HasIndex(user => user.Username).IsUnique();
+        builder.HasIndex(user => user.Email).IsUnique();
         builder.HasMany(user => user.RefreshTokens)
             .WithOne(token => token.User)
             .HasForeignKey(token => token.UserId)

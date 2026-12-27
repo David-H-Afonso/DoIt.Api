@@ -13,6 +13,7 @@ public sealed class RefreshTokenConfiguration : IEntityTypeConfiguration<Refresh
         builder.Property(token => token.DeviceName).HasMaxLength(200);
         builder.Property(token => token.CreatedByIp).HasMaxLength(64);
         builder.HasIndex(token => token.TokenHash).IsUnique();
+        builder.HasIndex(token => token.SessionId);
         builder.HasIndex(token => new { token.UserId, token.ExpiresAt });
     }
 }

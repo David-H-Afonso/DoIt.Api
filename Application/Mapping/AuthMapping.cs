@@ -16,6 +16,7 @@ public static class AuthMapping
             user.IsActive,
             user.CreatedAt,
             user.UpdatedAt,
-            user.LastLoginAt);
+            user.LastLoginAt,
+            user.Email);
     }
 }

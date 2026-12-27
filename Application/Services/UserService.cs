@@ -31,7 +31,7 @@ public sealed class UserService(DoItDbContext dbContext, IPasswordHasher passwor
     public async Task<UserResponse> CreateAsync(CreateUserRequest request, CancellationToken cancellationToken)
     {
         var username = NormalizeUsername(request.Username);
-        if (await dbContext.Users.AnyAsync(user => user.Username == username, cancellationToken))
+        if (await AccountNames.IsTakenAsync(dbContext, username, null, cancellationToken))
         {
             throw new ApiException(StatusCodes.Status409Conflict, "user_exists", "Username already exists.");
         }
@@ -41,6 +41,7 @@ public sealed class UserService(DoItDbContext dbContext, IPasswordHasher passwor
         {
             Id = Guid.NewGuid(),
             Username = username,
+            Email = await AccountNames.ValidateEmailAsync(dbContext, request.Email, null, cancellationToken),
             DisplayName = request.DisplayName.Trim(),
             PasswordHash = passwordHasher.HashPassword(request.Password),
             PreferredLocale = string.IsNullOrWhiteSpace(request.Locale) ? "es" : request.Locale.Trim(),
@@ -66,6 +67,12 @@ public sealed class UserService(DoItDbContext dbContext, IPasswordHasher passwor
         user.PreferredLocale = string.IsNullOrWhiteSpace(request.Locale) ? user.PreferredLocale : request.Locale.Trim();
         user.Role = ParseEnum(request.Role, user.Role);
         user.IsActive = request.IsActive;
+        // Clients that do not know about emails leave it out, and it stays as it was.
+        if (request.Email is not null)
+        {
+            user.Email = await AccountNames.ValidateEmailAsync(dbContext, request.Email, userId, cancellationToken);
+        }
+
         user.UpdatedAt = DateTime.UtcNow;
         await dbContext.SaveChangesAsync(cancellationToken);
         return user.ToResponse();

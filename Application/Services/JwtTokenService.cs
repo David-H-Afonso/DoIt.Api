@@ -12,9 +12,11 @@ namespace DoIt.Api.Application.Services;
 
 public sealed class JwtTokenService(IOptions<JwtSettings> options) : IJwtTokenService
 {
+    public const string SessionClaim = "session_id";
+
     private readonly JwtSettings _settings = options.Value;
 
-    public string CreateAccessToken(User user, DateTime expiresAt)
+    public string CreateAccessToken(User user, Guid sessionId, DateTime expiresAt)
     {
         var claims = new[]
         {
@@ -22,7 +24,8 @@ public sealed class JwtTokenService(IOptions<JwtSettings> options) : IJwtTokenSe
             new Claim(JwtRegisteredClaimNames.UniqueName, user.Username),
             new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
             new Claim(ClaimTypes.Name, user.Username),
-            new Claim(ClaimTypes.Role, user.Role.ToString())
+            new Claim(ClaimTypes.Role, user.Role.ToString()),
+            new Claim(SessionClaim, sessionId.ToString())
         };
 
         var credentials = new SigningCredentials(GetSigningKey(), SecurityAlgorithms.HmacSha256);

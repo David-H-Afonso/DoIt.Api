@@ -11,9 +11,9 @@ public sealed class Pbkdf2PasswordHasher : IPasswordHasher
 
     public string HashPassword(string password)
     {
-        if (string.IsNullOrWhiteSpace(password) || password.Length < 8)
+        if (string.IsNullOrEmpty(password))
         {
-            throw new ArgumentException("Password must contain at least 8 characters.", nameof(password));
+            throw new ArgumentException("Password is required.", nameof(password));
         }
 
         var salt = RandomNumberGenerator.GetBytes(SaltSize);

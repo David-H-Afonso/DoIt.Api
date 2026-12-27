@@ -20,10 +20,10 @@ public sealed class AuthService(
 {
     private readonly JwtSettings _jwtSettings = jwtOptions.Value;
 
-    public async Task<AuthResponse> RegisterAsync(RegisterRequest request, string? ipAddress, CancellationToken cancellationToken)
+    public async Task<AuthResponse> RegisterAsync(RegisterRequest request, string? ipAddress, string? device, CancellationToken cancellationToken)
     {
         var username = NormalizeUsername(request.Username);
-        if (await dbContext.Users.AnyAsync(user => user.Username == username, cancellationToken))
+        if (await AccountNames.IsTakenAsync(dbContext, username, null, cancellationToken))
         {
             throw new ApiException(StatusCodes.Status409Conflict, "user_exists", "Username already exists.");
         }
@@ -44,16 +44,16 @@ public sealed class AuthService(
         };
 
         dbContext.Users.Add(user);
-        var response = CreateAuthResponse(user, ipAddress, now).Response;
+        var response = CreateAuthResponse(user, Guid.NewGuid(), now, ipAddress, device, now).Response;
         await dbContext.SaveChangesAsync(cancellationToken);
 
         return response;
     }
 
-    public async Task<AuthResponse> LoginAsync(LoginRequest request, string? ipAddress, CancellationToken cancellationToken)
+    public async Task<AuthResponse> LoginAsync(LoginRequest request, string? ipAddress, string? device, CancellationToken cancellationToken)
     {
         var username = NormalizeUsername(request.Username);
-        var user = await dbContext.Users.FirstOrDefaultAsync(candidate => candidate.Username == username, cancellationToken);
+        var user = await dbContext.Users.FirstOrDefaultAsync(candidate => candidate.Username == username || candidate.Email == username, cancellationToken);
 
         if (user is null || !user.IsActive || !passwordHasher.VerifyPassword(request.Password, user.PasswordHash))
         {
@@ -64,13 +64,13 @@ public sealed class AuthService(
         user.LastLoginAt = now;
         user.UpdatedAt = now;
 
-        var response = CreateAuthResponse(user, ipAddress, now).Response;
+        var response = CreateAuthResponse(user, Guid.NewGuid(), now, ipAddress, device, now).Response;
         await dbContext.SaveChangesAsync(cancellationToken);
 
         return response;
     }
 
-    public async Task<AuthResponse> RefreshAsync(RefreshTokenRequest request, string? ipAddress, CancellationToken cancellationToken)
+    public async Task<AuthResponse> RefreshAsync(RefreshTokenRequest request, string? ipAddress, string? device, CancellationToken cancellationToken)
     {
         var tokenHash = jwtTokenService.HashRefreshToken(request.RefreshToken);
         var storedToken = await dbContext.RefreshTokens
@@ -88,7 +88,8 @@ public sealed class AuthService(
         }
 
         var now = DateTime.UtcNow;
-        var (response, replacementTokenId) = CreateAuthResponse(storedToken.User, ipAddress, now);
+        var (response, replacementTokenId) = CreateAuthResponse(
+            storedToken.User, storedToken.SessionId, storedToken.SessionStartedAt, ipAddress, device ?? storedToken.DeviceName, now);
         storedToken.RevokedAt = now;
         storedToken.ReplacedByTokenId = replacementTokenId;
         storedToken.User.UpdatedAt = now;
@@ -122,7 +123,57 @@ public sealed class AuthService(
         return user.ToResponse();
     }
 
-    private (AuthResponse Response, Guid RefreshTokenId) CreateAuthResponse(User user, string? ipAddress, DateTime now)
+    public async Task<UserResponse> UpdateEmailAsync(Guid userId, string? email, CancellationToken cancellationToken)
+    {
+        var user = await dbContext.Users.FirstOrDefaultAsync(candidate => candidate.Id == userId, cancellationToken)
+            ?? throw new ApiException(StatusCodes.Status404NotFound, "user_not_found", "User not found.");
+        user.Email = await AccountNames.ValidateEmailAsync(dbContext, email, userId, cancellationToken);
+        user.UpdatedAt = DateTime.UtcNow;
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return user.ToResponse();
+    }
+
+    public Task<bool> IsSessionActiveAsync(Guid userId, Guid sessionId, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        return dbContext.RefreshTokens.AsNoTracking().AnyAsync(
+            token => token.SessionId == sessionId && token.UserId == userId && token.RevokedAt == null && token.ExpiresAt > now && token.User!.IsActive,
+            cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<UserSessionResponse>> ListSessionsAsync(Guid userId, Guid? currentSessionId, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        return await dbContext.RefreshTokens.AsNoTracking()
+            .Where(token => token.UserId == userId && token.RevokedAt == null && token.ExpiresAt > now)
+            .OrderByDescending(token => token.CreatedAt)
+            .Select(token => new UserSessionResponse(
+                token.SessionId,
+                token.DeviceName,
+                DateTime.SpecifyKind(token.SessionStartedAt, DateTimeKind.Utc),
+                DateTime.SpecifyKind(token.CreatedAt, DateTimeKind.Utc),
+                token.SessionId == currentSessionId))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<bool> RevokeSessionAsync(Guid userId, Guid sessionId, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        return await dbContext.RefreshTokens
+            .Where(token => token.UserId == userId && token.SessionId == sessionId && token.RevokedAt == null)
+            .ExecuteUpdateAsync(set => set.SetProperty(token => token.RevokedAt, now), cancellationToken) > 0;
+    }
+
+    public Task RevokeOtherSessionsAsync(Guid userId, Guid? currentSessionId, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        return dbContext.RefreshTokens
+            .Where(token => token.UserId == userId && token.SessionId != currentSessionId && token.RevokedAt == null)
+            .ExecuteUpdateAsync(set => set.SetProperty(token => token.RevokedAt, now), cancellationToken);
+    }
+
+    private (AuthResponse Response, Guid RefreshTokenId) CreateAuthResponse(
+        User user, Guid sessionId, DateTime sessionStartedAt, string? ipAddress, string? device, DateTime now)
     {
         var accessTokenExpiresAt = now.AddMinutes(_jwtSettings.AccessTokenMinutes);
         var refreshTokenExpiresAt = now.AddDays(_jwtSettings.RefreshTokenDays);
@@ -131,6 +182,9 @@ public sealed class AuthService(
         {
             Id = Guid.NewGuid(),
             UserId = user.Id,
+            SessionId = sessionId,
+            SessionStartedAt = sessionStartedAt,
+            DeviceName = string.IsNullOrWhiteSpace(device) ? null : device[..Math.Min(device.Length, 200)],
             TokenHash = jwtTokenService.HashRefreshToken(refreshToken),
             CreatedAt = now,
             ExpiresAt = refreshTokenExpiresAt,
@@ -141,7 +195,7 @@ public sealed class AuthService(
 
         return (new AuthResponse(
             user.ToResponse(),
-            jwtTokenService.CreateAccessToken(user, accessTokenExpiresAt),
+            jwtTokenService.CreateAccessToken(user, sessionId, accessTokenExpiresAt),
             refreshToken,
             accessTokenExpiresAt,
             refreshTokenExpiresAt), storedRefreshToken.Id);

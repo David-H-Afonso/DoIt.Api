@@ -4,7 +4,7 @@ namespace DoIt.Api.Application.Interfaces;
 
 public interface IJwtTokenService
 {
-    string CreateAccessToken(User user, DateTime expiresAt);
+    string CreateAccessToken(User user, Guid sessionId, DateTime expiresAt);
     string CreateRefreshToken();
     string HashRefreshToken(string refreshToken);
 }
