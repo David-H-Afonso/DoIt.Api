@@ -20,15 +20,18 @@ public sealed class DoItApiFactory : WebApplicationFactory<Program>, IAsyncDispo
     private readonly DateTimeOffset? _utcNow;
     private readonly IWebPushSender? _webPushSender;
     private readonly bool _enableWebPush;
+    private readonly bool _allowRegistration;
 
     public DoItApiFactory(
         DateTimeOffset? utcNow = null,
         IWebPushSender? webPushSender = null,
-        bool enableWebPush = false)
+        bool enableWebPush = false,
+        bool allowRegistration = true)
     {
         _utcNow = utcNow;
         _webPushSender = webPushSender;
         _enableWebPush = enableWebPush;
+        _allowRegistration = allowRegistration;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -36,6 +39,7 @@ public sealed class DoItApiFactory : WebApplicationFactory<Program>, IAsyncDispo
         builder.UseEnvironment("Testing");
         builder.ConfigureLogging(logging => logging.AddFilter("Microsoft.EntityFrameworkCore.Database.Command", LogLevel.Information));
         builder.UseSetting("JwtSettings:SecretKey", _jwtSigningKey);
+        builder.UseSetting("Auth:AllowRegistration", _allowRegistration ? "true" : "false");
         builder.UseSetting("HouseholdIntegration:ClientId", "household");
         builder.UseSetting("HouseholdIntegration:RedirectUris", HouseholdRedirectUri);
         builder.UseSetting("HouseholdIntegration:AccessTokenMinutes", "15");

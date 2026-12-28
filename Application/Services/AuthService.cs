@@ -16,12 +16,22 @@ public sealed class AuthService(
     DoItDbContext dbContext,
     IPasswordHasher passwordHasher,
     IJwtTokenService jwtTokenService,
-    IOptions<JwtSettings> jwtOptions) : IAuthService
+    IOptions<JwtSettings> jwtOptions,
+    IConfiguration configuration) : IAuthService
 {
     private readonly JwtSettings _jwtSettings = jwtOptions.Value;
 
+    /// <summary>Only the first account registers itself, and it administers. Administrators create the others.</summary>
+    public async Task<bool> IsRegistrationOpenAsync(CancellationToken cancellationToken) =>
+        configuration.GetValue<bool>("Auth:AllowRegistration") || !await dbContext.Users.AnyAsync(cancellationToken);
+
     public async Task<AuthResponse> RegisterAsync(RegisterRequest request, string? ipAddress, string? device, CancellationToken cancellationToken)
     {
+        if (!await IsRegistrationOpenAsync(cancellationToken))
+        {
+            throw new ApiException(StatusCodes.Status403Forbidden, "registration_closed", "Accounts are created by an administrator.");
+        }
+
         var username = NormalizeUsername(request.Username);
         if (await AccountNames.IsTakenAsync(dbContext, username, null, cancellationToken))
         {

@@ -5,6 +5,7 @@ namespace DoIt.Api.Application.Interfaces;
 
 public interface IAuthService
 {
+    Task<bool> IsRegistrationOpenAsync(CancellationToken cancellationToken);
     Task<AuthResponse> RegisterAsync(RegisterRequest request, string? ipAddress, string? device, CancellationToken cancellationToken);
     Task<AuthResponse> LoginAsync(LoginRequest request, string? ipAddress, string? device, CancellationToken cancellationToken);
     Task<AuthResponse> RefreshAsync(RefreshTokenRequest request, string? ipAddress, string? device, CancellationToken cancellationToken);

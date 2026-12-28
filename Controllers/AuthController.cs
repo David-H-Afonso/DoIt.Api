@@ -18,6 +18,13 @@ public sealed class AuthController(IAuthService authService, LoginThrottle throt
     private Guid UserId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
     private Guid? SessionId => Guid.TryParse(User.FindFirstValue(JwtTokenService.SessionClaim), out var id) ? id : null;
 
+    [HttpGet("registration")]
+    [ProducesResponseType<RegistrationResponse>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<RegistrationResponse>> Registration(CancellationToken cancellationToken)
+    {
+        return Ok(new RegistrationResponse(await authService.IsRegistrationOpenAsync(cancellationToken)));
+    }
+
     [HttpPost("register")]
     [EnableRateLimiting("login")]
     [ProducesResponseType<AuthResponse>(StatusCodes.Status200OK)]

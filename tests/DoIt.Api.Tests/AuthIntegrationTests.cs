@@ -106,6 +106,21 @@ public sealed class AuthIntegrationTests
         Assert.False(string.IsNullOrWhiteSpace(token.TokenHash));
     }
 
+    [Fact]
+    public async Task Registration_ClosesAfterTheFirstAccount()
+    {
+        await using var factory = new DoItApiFactory(allowRegistration: false);
+        var client = factory.CreateClient();
+        Assert.True((await client.GetFromJsonAsync<RegistrationResponse>("/api/auth/registration"))!.Open);
+
+        var first = await RegisterAsync(client);
+
+        Assert.Equal("Admin", first.User.Role);
+        Assert.False((await client.GetFromJsonAsync<RegistrationResponse>("/api/auth/registration"))!.Open);
+        var second = await client.PostAsJsonAsync("/api/auth/register", new RegisterRequest("other", "Other", "1", "es"));
+        Assert.Equal(HttpStatusCode.Forbidden, second.StatusCode);
+    }
+
     private static async Task<AuthResponse> RegisterAsync(HttpClient client)
     {
         var response = await client.PostAsJsonAsync("/api/auth/register", new RegisterRequest("admin", "Admin", "Password123!", "es"));
